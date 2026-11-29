@@ -1,0 +1,36 @@
+# Keep real credentials local and include the empty setup template.
+.env
+.env.*
+!.env.example
+
+# The local Python environment and operating system create these files.
+.venv/
+__pycache__/
+.DS_Store
+
+# Keep the database, its temporary files, and CSV exports on this computer.
+data/
+exports/
+*.sqlite*
+*.db
+*.db-*
+*.csv
+
+# Cloud connection settings and private key material.
+.streamlit/secrets.toml
+.vscode/
+.pgpass
+.netrc
+.envrc
+.supabase/
+supabase/.temp/
+supabase/.env*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.sql.gz
+*.dump
+*.parquet
+*.log

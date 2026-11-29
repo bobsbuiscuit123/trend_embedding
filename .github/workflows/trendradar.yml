@@ -1,0 +1,60 @@
+name: TrendRadar collection
+
+on:
+  schedule:
+    # Offset from the top and midpoint of the hour. Slot boundaries remain UTC.
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check the database, smoke-test one search page, or process due searches
+        type: choice
+        options: [check, smoke, due]
+        default: check
+      method:
+        description: Search method used in smoke mode
+        type: choice
+        options: [A, B, C]
+        default: A
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trendradar-production
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    # Only activate recurring collection after a manual verification.
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      (vars.TREND_COLLECTION_ENABLED == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode != 'due'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.11'
+      - name: Install collector dependencies
+        run: python -m pip install -r requirements-collector.txt
+      - name: Run collector
+        env:
+          MODE: ${{ inputs.mode || 'due' }}
+          METHOD: ${{ inputs.method || 'A' }}
+          TREND_COLLECTOR_DATABASE_URL: ${{ secrets.TREND_COLLECTOR_DATABASE_URL }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          TREND_PG_CA_PEM: ${{ secrets.TREND_PG_CA_PEM }}
+        shell: bash
+        run: |
+          if [[ -n "$TREND_PG_CA_PEM" ]]; then
+            umask 077
+            export TREND_PG_SSLROOTCERT="$RUNNER_TEMP/trendradar-ca.crt"
+            printf '%s\n' "$TREND_PG_CA_PEM" > "$TREND_PG_SSLROOTCERT"
+            unset TREND_PG_CA_PEM
+          fi
+          python cloud_collect.py "$MODE" --method "$METHOD"

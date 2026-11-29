@@ -1,0 +1,14 @@
+# Read YouTube duration strings like PT1M45S.
+isodate>=0.7,<1
+# Build sortable tables for the dashboard.
+pandas>=2.2,<4
+# Draw interactive charts inside Streamlit.
+altair>=6,<7
+# Read the API key from the local .env file.
+python-dotenv>=1.1,<2
+# Make HTTPS requests to the YouTube Data API.
+requests>=2.32,<3
+# Run the local browser dashboard.
+streamlit>=1.67,<2
+# Connect to PostgreSQL with hostname-verifying TLS.
+psycopg[binary]>=3.2,<4

@@ -1,0 +1,20 @@
+[server]
+# Serve the dashboard on this computer only.
+address = "127.0.0.1"
+
+[browser]
+# Turn off Streamlit usage reporting.
+gatherUsageStats = false
+
+[client]
+# Keep the built-in toolbar minimal for the local explorer.
+toolbarMode = "minimal"
+
+[theme]
+# Set the dashboard's background, accent, text color, and font.
+base = "light"
+primaryColor = "#13765F"
+backgroundColor = "#FAFBF9"
+secondaryBackgroundColor = "#EEF3EF"
+textColor = "#1A2B25"
+font = "sans serif"
