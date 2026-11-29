@@ -48,7 +48,7 @@ def one_page(db, api, method):
     return status
 
 
-def run_job(db, api, mode, method, run_key, attempt, clock=None, *, require_cron=True):
+def run_job(db, api, mode, method, run_key, attempt, clock=None):
     clock = clock or (lambda: datetime.now(UTC))
     with cloud_lock(db) as acquired:
         if not acquired:
@@ -60,12 +60,8 @@ def run_job(db, api, mode, method, run_key, attempt, clock=None, *, require_cron
         state, error, size = "failed", None, None
         try:
             recover_worker(db, now)
-            if db.execute("SELECT version FROM schema_migrations").fetchone()[0] != 1:
-                raise DatabaseUnavailable("Supabase is missing the expected TrendRadar migration.")
-            if require_cron and not db.execute("SELECT trendradar.retention_scheduled()").fetchone()[0]:
-                raise DatabaseUnavailable("Install and activate the Supabase retention schedule before using the workflow.")
-            if not db.execute("SELECT trendradar.apply_retention()").fetchone()[0]:
-                raise DatabaseUnavailable("Retention did not acquire its database lock.")
+            if db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] != 2:
+                raise DatabaseUnavailable("Apply the current supabase/schema.sql before using the workflow.")
             size = db.execute("SELECT pg_database_size(current_database())").fetchone()[0]
             if mode == "check":
                 for table in TRACKED_TABLES:

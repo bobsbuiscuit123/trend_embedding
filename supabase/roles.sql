@@ -18,8 +18,6 @@ GRANT INSERT, UPDATE ON trendradar.videos, trendradar.search_runs, trendradar.ap
     trendradar.cloud_jobs TO trendradar_collector;
 GRANT UPDATE ON trendradar.collector_settings TO trendradar_collector;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA trendradar TO trendradar_collector;
-GRANT EXECUTE ON FUNCTION trendradar.apply_retention() TO trendradar_collector;
-GRANT EXECUTE ON FUNCTION trendradar.retention_scheduled() TO trendradar_collector;
 GRANT EXECUTE ON FUNCTION trendradar.queue_search(text) TO trendradar_dashboard;
 GRANT UPDATE (paused, daily_budget, reserve, max_pages, min_new_ids)
     ON trendradar.collector_settings TO trendradar_dashboard;

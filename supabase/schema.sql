@@ -1,10 +1,12 @@
--- Bootstrap a dedicated, empty TrendRadar schema as the Supabase SQL Editor administrator.
--- The migration creates private schema objects only. Reapplying a committed migration is a no-op.
+-- Run as the Supabase SQL Editor administrator to create or upgrade TrendRadar.
+-- Reapplying this file preserves existing observations.
 BEGIN;
+-- Serialize the upgrade with the collector and the legacy cleanup.
+SELECT pg_advisory_xact_lock(817063201);
 DO $migration$
 BEGIN
     IF to_regclass('trendradar.schema_migrations') IS NOT NULL THEN
-        IF EXISTS (SELECT 1 FROM trendradar.schema_migrations WHERE version=1) THEN
+        IF EXISTS (SELECT 1 FROM trendradar.schema_migrations WHERE version IN (1, 2)) THEN
             RETURN;
         END IF;
         RAISE EXCEPTION 'An unrecognized TrendRadar migration is present';
@@ -81,7 +83,6 @@ BEGIN
         finished_at timestamptz,
         parameters TEXT,
         http_status INTEGER,
-        sanitized_at timestamptz,
         error TEXT
     );
     CREATE INDEX requests_by_quota_day ON api_requests(quota_day, resource);
@@ -136,8 +137,7 @@ BEGIN
         worker_mode TEXT,
         heartbeat_at timestamptz,
         blocked_until timestamptz,
-        block_reason TEXT,
-        last_retention_at timestamptz
+        block_reason TEXT
     );
     INSERT INTO collector_settings(id) VALUES (1);
     CREATE INDEX videos_by_first_discovery ON videos(first_discovered_at);
@@ -157,25 +157,12 @@ BEGIN
         PRIMARY KEY (run_key,attempt)
     );
     CREATE INDEX cloud_jobs_by_start ON cloud_jobs(started_at DESC);
-    CREATE TABLE retention_audit (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        applied_at timestamptz NOT NULL,
-        cutoff_at timestamptz NOT NULL,
-        snapshots_removed integer NOT NULL,
-        appearances_removed integer NOT NULL,
-        videos_removed integer NOT NULL,
-        videos_redacted integer NOT NULL,
-        requests_redacted integer NOT NULL
-    );
     CREATE TABLE schema_migrations (version integer PRIMARY KEY);
-    INSERT INTO schema_migrations VALUES (1);
     REVOKE ALL ON SCHEMA trendradar FROM PUBLIC;
     REVOKE ALL ON ALL TABLES IN SCHEMA trendradar FROM PUBLIC;
 END
 $migration$;
-COMMIT;
 
-BEGIN;
 CREATE OR REPLACE FUNCTION trendradar.queue_search(search_method text)
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
@@ -192,95 +179,23 @@ END
 $queue$;
 REVOKE ALL ON FUNCTION trendradar.queue_search(text) FROM PUBLIC;
 
--- This is the only cloud operation that removes source data. It uses the
--- database clock, a fixed 29-day cutoff, and the same lock as the worker.
-CREATE OR REPLACE FUNCTION trendradar.apply_retention()
-RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO pg_catalog, trendradar
-AS $retention$
+-- Remove only the old TrendRadar cleanup job from this database.
+DO $remove_cleanup$
 DECLARE
-    retention_time timestamptz := clock_timestamp();
-    cutoff timestamptz := retention_time - interval '29 days';
-    snapshots integer;
-    appearances integer;
-    videos integer;
-    redacted integer;
-    requests integer;
+    legacy_job bigint;
 BEGIN
-    IF NOT pg_try_advisory_xact_lock(817063201) THEN
-        RETURN false;
+    IF to_regclass('cron.job') IS NOT NULL THEN
+        FOR legacy_job IN EXECUTE
+            'SELECT jobid FROM cron.job WHERE jobname=$1 AND database=current_database()'
+            USING 'trendradar-retention'
+        LOOP
+            PERFORM cron.unschedule(legacy_job);
+        END LOOP;
     END IF;
-
-    -- Archive local collection totals before removing the individual YouTube
-    -- result positions. Older runs keep their outcome and request accounting.
-    UPDATE trendradar.search_runs r SET
-        archived_results=(SELECT coalesce(sum(p.results_returned),0) FROM trendradar.search_pages p WHERE p.run_id=r.id),
-        archived_new=(SELECT count(*) FROM trendradar.search_appearances a WHERE a.run_id=r.id AND a.is_new=1),
-        archived_rediscovered=(
-            SELECT count(DISTINCT a.video_id) - count(*) FILTER (WHERE a.is_new=1)
-            FROM trendradar.search_appearances a WHERE a.run_id=r.id
-        ),
-        unique_channels=coalesce(unique_channels, (
-            SELECT count(DISTINCT a.channel_id) FROM trendradar.search_appearances a WHERE a.run_id=r.id
-        ))
-    WHERE r.archived_results IS NULL AND EXISTS (
-        SELECT 1 FROM trendradar.search_appearances a WHERE a.run_id=r.id AND a.observed_at<=cutoff
-    );
-
-    DELETE FROM trendradar.engagement_snapshots WHERE observed_at<=cutoff;
-    GET DIAGNOSTICS snapshots=ROW_COUNT;
-    DELETE FROM trendradar.search_appearances WHERE observed_at<=cutoff;
-    GET DIAGNOSTICS appearances=ROW_COUNT;
-    DELETE FROM trendradar.discoveries WHERE discovered_at<=cutoff;
-    DELETE FROM trendradar.videos v
-    WHERE greatest(v.metadata_updated_at,v.last_seen_at,v.first_discovered_at)<=cutoff
-      AND NOT EXISTS (SELECT 1 FROM trendradar.search_appearances a WHERE a.video_id=v.video_id)
-      AND NOT EXISTS (SELECT 1 FROM trendradar.engagement_snapshots s WHERE s.video_id=v.video_id)
-      AND NOT EXISTS (SELECT 1 FROM trendradar.discoveries d WHERE d.video_id=v.video_id);
-    GET DIAGNOSTICS videos=ROW_COUNT;
-
-    -- A recently rediscovered ID can still have an old cached metadata payload.
-    UPDATE trendradar.videos SET title=NULL, description=NULL, transcript=NULL,
-        transcript_status='not_requested', thumbnail_url=NULL, channel_name=NULL, channel_id=NULL,
-        published_at=NULL, view_count=NULL, like_count=NULL, comment_count=NULL, has_captions=NULL,
-        duration_iso8601=NULL, duration_seconds=NULL, shorts_status='unknown', availability='expired'
-    WHERE metadata_updated_at<=cutoff AND availability!='expired';
-    GET DIAGNOSTICS redacted=ROW_COUNT;
-
-    UPDATE trendradar.api_requests SET
-        parameters=(parameters::jsonb - 'id' - 'pageToken')::text, sanitized_at=retention_time
-    WHERE requested_at<=cutoff AND sanitized_at IS NULL;
-    GET DIAGNOSTICS requests=ROW_COUNT;
-    UPDATE trendradar.search_pages SET reported_total=NULL
-    WHERE observed_at<=cutoff AND reported_total IS NOT NULL;
-    INSERT INTO trendradar.retention_audit(applied_at,cutoff_at,snapshots_removed,appearances_removed,
-                                         videos_removed,videos_redacted,requests_redacted)
-    VALUES (retention_time,cutoff,snapshots,appearances,videos,redacted,requests);
-    UPDATE trendradar.collector_settings SET last_retention_at=retention_time WHERE id=1;
-    RETURN true;
 END
-$retention$;
-REVOKE ALL ON FUNCTION trendradar.apply_retention() FROM PUBLIC;
+$remove_cleanup$;
 
-CREATE OR REPLACE FUNCTION trendradar.retention_scheduled()
-RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO pg_catalog, trendradar
-AS $scheduled$
-DECLARE
-    scheduled boolean;
-BEGIN
-    IF to_regclass('cron.job') IS NULL THEN
-        RETURN false;
-    END IF;
-    EXECUTE $$SELECT EXISTS (
-        SELECT FROM cron.job WHERE jobname='trendradar-retention' AND active
-          AND database=current_database() AND schedule='17 * * * *'
-          AND command='SELECT trendradar.apply_retention()'
-    )$$ INTO scheduled;
-    RETURN scheduled;
-END
-$scheduled$;
-REVOKE ALL ON FUNCTION trendradar.retention_scheduled() FROM PUBLIC;
+DROP FUNCTION IF EXISTS trendradar.retention_scheduled();
+DROP FUNCTION IF EXISTS trendradar.apply_retention();
+INSERT INTO trendradar.schema_migrations VALUES (2) ON CONFLICT DO NOTHING;
 COMMIT;

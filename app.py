@@ -547,7 +547,6 @@ def show_cloud_health(db, now, tz):
     metrics([("Retained discoveries today", number(counts[0])), ("Retained discoveries this month", number(counts[1]))])
     st.caption(f"Last completed collection · {display_time(latest_completed, tz)}")
     st.caption(f"Latest scheduled job start · {display_time(latest_scheduled, tz)}")
-    st.caption(f"Last retention audit · {display_time(settings(db)['last_retention_at'], tz)}")
     oldest = db.execute("SELECT min(scheduled_at) FROM search_runs WHERE method='A'").fetchone()[0]
     if oldest and not settings(db)["paused"]:
         first = max(current_slot(now - timedelta(hours=24), "A"), datetime.fromisoformat(oldest))

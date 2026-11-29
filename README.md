@@ -96,7 +96,7 @@ A search appearance records when YouTube reported a result and its exact positio
 
 ### YouTube retention and display
 
-Public API data has a standard 30-day retention limit. Production schedules an audited, database-side cleanup with a 29-day cutoff to allow for scheduling delays. Streamlit reads the data and does not run retention. Retention removes expired individual observations and keeps operational run totals without video IDs. The local development worker handles SQLite cache maintenance separately. See [retention and the approval process](DEPLOYMENT.md#retention-and-multi-month-research).
+Production PostgreSQL has no automatic age cutoff. Opening Streamlit only reads observations. The standard YouTube API policy still limits storage of public API statistics. See [retention and the approval process](DEPLOYMENT.md#retention-and-multi-month-research).
 
 ## Legacy commands
 
