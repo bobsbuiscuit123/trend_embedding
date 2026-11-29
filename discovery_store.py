@@ -10,7 +10,6 @@ import fcntl
 from postgres import is_postgres
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
-RETENTION_DAYS = 30
 
 SCHEMA = """
 CREATE TABLE search_runs (
@@ -94,13 +93,11 @@ CREATE TABLE collector_settings (
     worker_mode TEXT,
     heartbeat_at TEXT,
     blocked_until TEXT,
-    block_reason TEXT,
-    last_retention_at TEXT
+    block_reason TEXT
 );
 INSERT INTO collector_settings(id) VALUES (1);
 CREATE INDEX videos_by_first_discovery ON videos(first_discovered_at);
 CREATE INDEX videos_by_publication ON videos(published_at);
-CREATE INDEX videos_by_metadata_age ON videos(metadata_updated_at);
 """
 
 # Each run appears once here. Count a repeated ID once in its new/known totals,
@@ -280,41 +277,6 @@ def add_snapshot(db, request_id, row, source):
         ON CONFLICT(request_id, video_id) DO NOTHING
     """, (request_id, row["video_id"], row["metadata_updated_at"], source,
           row["view_count"], row["like_count"], row["comment_count"]))
-
-
-def expire_observations(db, moment=None):
-    """Clear the local development cache during explicit worker maintenance."""
-    now = moment or datetime.now(UTC)
-    cutoff = stamp(now - timedelta(days=RETENTION_DAYS))
-    last = settings(db)["last_retention_at"]
-    if last and last > stamp(now - timedelta(minutes=15)):
-        return
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        last = settings(db)["last_retention_at"]
-        if last and last > stamp(now - timedelta(minutes=15)):
-            return
-        db.execute("""
-            UPDATE engagement_snapshots SET view_count=NULL, like_count=NULL, comment_count=NULL, expired_at=?
-            WHERE observed_at<=? AND expired_at IS NULL
-        """, (stamp(now), cutoff))
-        # Keep canonical identities and event links. Expire cached YouTube
-        # fields that could not be refreshed, including metrics and thumbnails.
-        db.execute("""
-            UPDATE videos SET title=NULL, description=NULL, thumbnail_url=NULL,
-                channel_name=NULL, channel_id=NULL, published_at=NULL, has_captions=NULL,
-                view_count=NULL, like_count=NULL, comment_count=NULL, duration_iso8601=NULL,
-                duration_seconds=NULL, availability='expired'
-            WHERE availability!='expired' AND (
-                metadata_updated_at BETWEEN '1' AND ? OR (metadata_updated_at='' AND collected_at<=?)
-            )
-        """, (cutoff, cutoff))
-        db.execute("""
-            UPDATE search_appearances SET channel_id=NULL WHERE observed_at<=? AND channel_id IS NOT NULL
-        """, (cutoff,))
-        db.execute("""
-            UPDATE collector_settings SET last_retention_at=? WHERE id=1
-        """, (stamp(now),))
 
 
 def recover_worker(db, now):

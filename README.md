@@ -96,7 +96,7 @@ A search appearance records when YouTube reported a result and its exact positio
 
 ### YouTube retention and display
 
-Production PostgreSQL has no automatic age cutoff. Opening Streamlit only reads observations. The standard YouTube API policy still limits storage of public API statistics. See [retention and the approval process](DEPLOYMENT.md#retention-and-multi-month-research).
+The GitHub Actions collector writes new YouTube results directly to Supabase PostgreSQL. Neither the collector nor Streamlit removes observations based on age. See [YouTube storage and the approval process](DEPLOYMENT.md#retention-and-multi-month-research).
 
 ## Legacy commands
 

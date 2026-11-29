@@ -5,7 +5,6 @@ import io
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from discovery_store import add_snapshot, migrate, stamp
@@ -192,9 +191,9 @@ def read_videos(db):
         SELECT v.*, d.category, d.search_query
         FROM videos AS v
         LEFT JOIN discoveries AS d ON d.video_id = v.video_id
-        WHERE v.shorts_status IN (?, ?) AND v.availability='available' AND v.metadata_updated_at>?
+        WHERE v.shorts_status IN (?, ?) AND v.availability='available'
         ORDER BY v.published_at DESC, v.video_id, d.discovered_at, d.rowid
-    """, (*SHORTS_STATUSES, utc_timestamp(datetime.now(UTC) - timedelta(days=30))))
+    """, SHORTS_STATUSES)
     # The join returns one row per search match. Group them by video ID so
     # the dashboard and CSV each get one record per video.
     records = {}

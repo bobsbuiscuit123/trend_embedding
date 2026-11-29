@@ -13,7 +13,7 @@ import dashboard_data
 import discovery
 import storage
 from discovery_store import (
-    BudgetExhausted, CollectorBusy, add_snapshot, collector_lock, expire_observations,
+    BudgetExhausted, CollectorBusy, add_snapshot, collector_lock,
     next_reset, queue_manual, recover_worker, requests_used, reserve_call, settings, stamp, worker_active,
 )
 from youtube_api import YouTube, YouTubeError
@@ -265,17 +265,23 @@ class DiscoveryTests(unittest.TestCase):
         with storage.open_database(legacy) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
 
-    def test_expiry_clears_counts_without_inventing_or_deleting_events(self):
-        api, _ = self.mock_api(Response(results(["retention"])), Response({"items": [detail("retention")]}))
+    def test_old_observations_survive_worker_cycle_and_export(self):
+        api, _ = self.mock_api(Response(results(["older-video"])), Response({"items": [detail("older-video")]}))
         self.run_method(api)
-        expire_observations(self.db, NOW + timedelta(days=30, seconds=1))
-        self.assertEqual(self.db.execute("SELECT count(*) FROM videos").fetchone()[0], 1)
-        record = self.db.execute("SELECT view_count,expired_at FROM engagement_snapshots").fetchone()
-        self.assertIsNone(record["view_count"])
-        self.assertIsNotNone(record["expired_at"])
-        _, appearances = dashboard_data.appearance_rows(self.db, video_id="retention")
+        self.now += timedelta(days=60)
+        with self.db:
+            self.db.execute("UPDATE collector_settings SET paused=1")
+        with patch("discovery.time.sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            discovery.serve(self.db, api)
+
+        records = storage.read_videos(self.db)
+        self.assertEqual([(row["video_id"], row["view_count"]) for row in records], [("older-video", 12000)])
+        self.assertIn(b"older-video", storage.csv_bytes(records))
+        record = self.db.execute("SELECT view_count,observed_at FROM engagement_snapshots").fetchone()
+        self.assertEqual(tuple(record), (12000, stamp(NOW)))
+        _, appearances = dashboard_data.appearance_rows(self.db, video_id="older-video")
         self.assertEqual(len(appearances), 1)
-        self.assertIsNone(appearances[0]["view_count"])
+        self.assertEqual(appearances[0]["view_count"], 12000)
         self.assertEqual(dashboard_data.history_page(self.db, (), None, 1, 0)[1][0]["channels"], 1)
 
     def test_dashboard_sql_filters_and_export(self):

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from discovery_store import BudgetExhausted, CollectorBusy, collector_lock, expire_observations, settings
+from discovery_store import BudgetExhausted, CollectorBusy, collector_lock, settings
 from youtube_api import DETAILS_BATCH_SIZE, YouTube, YouTubeError, api_session
 from postgres import DatabaseUnavailable, dashboard_url
 import storage
@@ -182,7 +182,6 @@ def main():
     if dashboard_url(ROOT):
         raise CollectorBusy("This dashboard uses PostgreSQL. Run production searches through GitHub Actions.")
     with collector_lock(storage.DATABASE_PATH), api_session(ROOT) as session, open_database(storage.DATABASE_PATH) as db:
-        expire_observations(db)
         api = YouTube(db, session)
         if args.command == "collect":
             collect(db, api, args)

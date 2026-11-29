@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import storage
 from discovery_store import (
-    BudgetExhausted, CollectorBusy, add_snapshot, collector_lock, expire_observations,
+    BudgetExhausted, CollectorBusy, add_snapshot, collector_lock,
     next_reset, queue_manual, recover_worker, run_parameters, settings, stamp,
 )
 from youtube_api import DETAILS_BATCH_SIZE, YouTube, YouTubeError, api_session
@@ -287,34 +287,11 @@ def heartbeat(db, mode, now):
                    (mode, stamp(now)))
 
 
-def refresh_aging_cache(db, api):
-    cutoff = stamp(api.now() - timedelta(days=27))
-    ids = [row["video_id"] for row in db.execute("""
-        SELECT video_id FROM videos WHERE availability='available' AND metadata_updated_at BETWEEN '1' AND ?
-        ORDER BY metadata_updated_at LIMIT ?
-    """, (cutoff, DETAILS_BATCH_SIZE))]
-    if ids:
-        requested_at = stamp(api.now())
-        records, request_id, _ = api.videos(ids)
-        storage.save_refreshed_batch(db, ids, records, requested_at, request_id)
-
-
 def serve(db, api):
-    next_housekeeping = api.now()
     while True:
-        now = api.now()
-        heartbeat(db, "scheduler", now)
-        if collect_next(db, api):
-            continue
-        if now >= next_housekeeping:
-            expire_observations(db, now)
-            next_housekeeping = now + timedelta(minutes=5)
-            if not settings(db)["paused"]:
-                try:
-                    refresh_aging_cache(db, api)
-                except (BudgetExhausted, YouTubeError) as exc:
-                    LOG.warning("Metadata maintenance deferred. %s", exc)
-        time.sleep(5)
+        heartbeat(db, "scheduler", api.now())
+        if not collect_next(db, api):
+            time.sleep(5)
 
 
 def standalone(db, api, method, first_page_only):
@@ -346,7 +323,6 @@ def main():
         with collector_lock(storage.DATABASE_PATH), storage.open_database(storage.DATABASE_PATH) as db, api_session(storage.ROOT) as session:
             api = YouTube(db, session)
             recover_worker(db, api.now())
-            expire_observations(db, api.now())
             heartbeat(db, "scheduler" if args.command == "schedule" else "manual", api.now())
             try:
                 if args.command == "schedule":
